@@ -1,0 +1,212 @@
+# Data Collector Transform Rulebook
+# Focuses on essential cleaning steps for AI pipeline
+
+metadata:
+  version: "4.0"
+  description: "Data Collector Transform Rules - Speed Optimized"
+  source_compatibility: "main_collections.py compatible"
+  preserved_behavior: "Essential payment prediction features only"
+  optimization_focus:
+    - "Remove unnecessary cleaning steps"
+    - "Focus on critical fields only"
+    - "Minimal imputation"
+    - "Fast processing"
+
+# File Format Detection Rules
+file_format_detection:
+  enabled: true
+  auto_detect: true
+  priority: "json_first"
+  
+  json_patterns:
+    main_dataset: "collections_dataset*.json"
+    external_dataset: "collections_external_dataset*.json"
+    
+  csv_patterns:
+    customers: "*customers*.csv"
+    transactions: "*transactions*.csv"
+    utility: "*utility*.csv"
+    external: "*external*.csv"
+
+# Output Naming Conventions
+output_naming:
+  timestamp_format: "YYYYMMDD_HHMM"
+  consistent_timestamping: true  # All files in a single job run use the same timestamp
+  timestamp_source: "job_start"  # Timestamp is generated when AWS Glue job starts
+  json_output:
+    main_dataset: "collections_dataset_{timestamp}.json"
+    external_dataset: "collections_external_dataset_{timestamp}.json"
+  csv_output:
+    customers: "collections_customers_{timestamp}.csv"
+    transactions: "collections_transactions_{timestamp}.csv"
+    utility: "collections_utility_consumption_{timestamp}.csv"
+    external: "collections_external_{timestamp}.csv"
+
+# Dataset Definitions
+datasets:
+  collections:
+    description: "Customer demographics and subscription data"
+    essential_fields: ["customer_id"]
+    composite_key: ["customer_id"]
+    data_type_indicators: ["customer_id", "subscription_start_date"]
+    
+  transactions:
+    description: "Payment transaction history"
+    essential_fields: ["customer_id", "invoice_id"]
+    composite_key: ["customer_id", "invoice_id"]
+    data_type_indicators: ["invoice_id"]
+    
+  utility:
+    description: "Utility consumption data"
+    essential_fields: ["customer_id", "meter_id"]
+    composite_key: ["meter_id", "reading_date"]
+    data_type_indicators: ["meter_id", "consumption_value"]
+    
+  external:
+    description: "External context data"
+    essential_fields: ["date"]
+    composite_key: ["date", "city"]
+    data_type_indicators: ["temperature_celsius", "economic_index"]
+
+# Cleaning Rules
+cleaning_rules:
+  
+  # 1. Deduplication
+  deduplication:
+    enabled: true
+    strategy: "essential_composite_key"
+    keep: "first"
+    rules:
+      transactions:
+        primary: ["customer_id", "invoice_id"]
+      utility:
+        primary: ["meter_id", "reading_date"]
+      collections:
+        primary: ["customer_id"]
+      external:
+        primary: ["date", "city", "district"]
+  
+  # 2. Column Removal
+  column_removal:
+    enabled: true
+    remove_patterns:
+      collections: ["subscription_end_date"]  # Only remove if 100% missing
+      transactions: []
+      utility: []
+      external: []
+  
+  # 3. Column Threshold Drop - Only 100% Missing
+  column_threshold_drop:
+    enabled: true
+    threshold_percent: 100  # Only drop completely empty columns
+    exclude_patterns: []  # No exclusions needed for 100% threshold
+  
+  # 4. String Cleaning - Critical Fields Only
+  string_cleaning:
+    enabled: true
+    operations:
+      - "trim_whitespace"
+      - "to_lowercase"
+    target_columns: "critical_only"
+    critical_fields:
+      - "customer_id"
+      - "customer_type"
+      - "payment_channel"
+      - "utility_type"
+      - "payment_method"
+      - "notification_channel"
+      - "city"
+      - "district"
+      - "contact_preference"
+      - "income_bracket"
+      - "gender"
+      - "meter_id"
+      - "invoice_id"
+  
+  # 5. DateTime Conversion
+  datetime_conversion:
+    enabled: true
+    pattern_matching: ".*date.*"
+    case_insensitive: true
+    essential_fields_only: true
+    output_format: "yyyy-MM-dd HH:mm:ss"
+    critical_date_fields:
+      - "payment_date"
+      - "due_date"
+      - "invoice_date"
+      - "reading_date"
+      - "birth_date"
+      - "subscription_start_date"
+      - "date"
+    exclude_columns:
+      - "reminder_dates"
+      - "partial_payment_history"
+
+  
+  # 6. Imputation
+  imputation:
+    enabled: true
+    strategy: "minimal_critical_only"
+    
+    # NEVER IMPUTE - Payment Prediction Critical Fields
+    never_impute:
+      transactions: 
+        - "payment_date"
+        - "paid_amount"
+        - "days_late"
+        - "invoice_amount"
+        - "due_date"
+        - "invoice_date"
+        - "reminder_dates"
+        - "partial_payment_history"
+      utility:
+        - "consumption_value"
+        - "peak_consumption"
+        - "reading_date"
+      external: []
+      collections: []
+    
+    # Minimal Rules - Only for Critical Segmentation Fields
+    rules:
+      collections:
+        customer_type:
+          method: "mode"
+          condition: "missing_percent < 50"
+          description: "Only impute customer_type if <50% missing (critical for segmentation)"
+      
+      # No other imputation rules - keep data as-is for payment prediction accuracy
+  
+  # 7. Essential ID Drop - Critical Only
+  essential_id_drop:
+    enabled: true
+    rules:
+      transactions: ["customer_id", "invoice_id"]
+      utility: ["customer_id", "meter_id"]
+      external: ["date"]
+      collections: ["customer_id"]
+
+# Output Configuration
+output:
+  format: "auto_detect"  # Match input format
+  partitioning:
+    enabled: false  # Disable for speed
+  compression: "none"  # Disable for speed
+  mode: "overwrite"
+  
+  # Customer Batching Configuration
+  customer_batching:
+    enabled: true
+    customers_per_batch: 500  # Default number of customers per batch
+    preserve_customer_integrity: true  # Ensures all customer data stays together
+    batch_naming: "{filename}-batch-{batch_number}"  # Naming pattern for batched files
+  
+  # Part File Merger Configuration
+  part_file_merger:
+    enabled: true
+    threshold: 10000000  # Only merge datasets with fewer rows than this threshold
+    cleanup_part_files: true  # Remove part files after merging
+    verbose_logging: true  # Enable detailed logging
+    description: "Post-processing step to merge part files into single files"
+    merge_batches: false  # Also merge customer batch files
+    preserve_batches: false  # Delete batch files after merging
+    auto_run_after_pipeline: true  # Automatically run merger after pipeline completes
