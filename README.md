@@ -54,6 +54,21 @@ It was extracted from a larger pipeline and requires the following to function:
 - The `rulebook.yaml` uploaded to a config S3 bucket
 - `main_glue.py` and `glue_job.py` zipped and uploaded as a Glue Python library
 
+## Design Decisions
+
+### Single-file Glue Job
+
+Although the transformation logic could be split into multiple modules, the project intentionally keeps the Glue entrypoint self-contained.
+
+This simplifies:
+
+- AWS Glue deployment
+- Packaging dependencies
+- Local debugging
+- Job maintenance
+
+The transformation logic is still organized into isolated functions to keep the file maintainable while avoiding unnecessary deployment complexity.
+
 Refer to the setup guide at the bottom of `glue_job.py` for full AWS Console configuration steps.
 
 ## Data Privacy
